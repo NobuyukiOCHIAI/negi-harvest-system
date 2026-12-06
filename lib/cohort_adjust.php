@@ -2,7 +2,7 @@
 /**
  * 同世代補正（正本 §6.1）
  *
- * 完了床の実績が定植時予測を下回り続けているとき、未収穫の予定kgに上限を掛ける。
+ * 完了ベッドの実績が定植時予測を下回り続けているとき、未収穫の予定kgに上限を掛ける。
  * 完了実績と plant_schedule は書き換えない。
  */
 
@@ -48,7 +48,7 @@ function gf_cohort_factor_from_ratios(array $ratios): ?float
 }
 
 /**
- * 同じ group_type を優先。証拠が2床未満なら窓内全体。
+ * 同じ group_type を優先。証拠が2ベッド未満なら窓内全体。
  *
  * @param list<array{group:string,ratio:float}> $peers
  * @return list<float>
@@ -101,6 +101,12 @@ SELECT
       AND p.pred_total_kg IS NOT NULL
       AND p.model_id NOT LIKE '%lock_plant_kg%'
       AND p.model_id NOT LIKE '%cohort%'
+      AND p.model_id NOT LIKE '%pre_harvest%'
+      AND (
+        p.model_id LIKE '%hgb_plant%'
+        OR p.model_id LIKE '%plant_plus%'
+        OR p.model_id LIKE '%_fallback%'
+      )
     ORDER BY
       CASE
         WHEN p.model_id LIKE '%hgb_plant%' OR p.model_id LIKE '%plant_plus%' THEN 0
@@ -145,6 +151,12 @@ function gf_cohort_plant_kg(mysqli $link, int $cycleId): ?float
            AND pred_total_kg IS NOT NULL
            AND model_id NOT LIKE '%lock_plant_kg%'
            AND model_id NOT LIKE '%cohort%'
+           AND model_id NOT LIKE '%pre_harvest%'
+           AND (
+             model_id LIKE '%hgb_plant%'
+             OR model_id LIKE '%plant_plus%'
+             OR model_id LIKE '%_fallback%'
+           )
          ORDER BY
            CASE
              WHEN model_id LIKE '%hgb_plant%' OR model_id LIKE '%plant_plus%' THEN 0

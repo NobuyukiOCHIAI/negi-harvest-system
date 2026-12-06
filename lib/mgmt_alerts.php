@@ -120,7 +120,7 @@ function gf_mgmt_alerts_bundle(mysqli $link, ?array $trust = null): array
             'id' => 'plant_delay',
             'category' => 'plant_delay',
             'severity' => $maxDelay >= 5 ? 'critical' : 'warn',
-            'title' => sprintf('定植猶予を超えた空きが %d 床', $n),
+            'title' => sprintf('定植猶予を超えた空きが %d ベッド', $n),
             'detail' => '空き後' . (int)GF_REPLANT_GRACE_DAYS . '日以内が目標 · '
                 . implode('、', $names)
                 . ($n > 5 ? ' ほか' : ''),
@@ -146,7 +146,7 @@ function gf_mgmt_alerts_bundle(mysqli $link, ?array $trust = null): array
             'id' => 'discard',
             'category' => 'discard',
             'severity' => $strong > 0 ? 'critical' : 'warn',
-            'title' => sprintf('破棄候補が %d 床', $n),
+            'title' => sprintf('破棄候補が %d ベッド', $n),
             'detail' => (string)($top['reason'] ?? '予測超過') . ' · '
                 . implode('、', $names)
                 . ($n > 5 ? ' ほか' : ''),
@@ -172,14 +172,14 @@ function gf_mgmt_alerts_bundle(mysqli $link, ?array $trust = null): array
             'id' => 'early_harvest',
             'category' => 'early_harvest',
             'severity' => ($tight || $earlyN >= 4) ? 'critical' : 'warn',
-            'title' => sprintf('前倒し収穫が直近21日で %d 床', $earlyN),
+            'title' => sprintf('前倒し収穫が直近21日で %d ベッド', $earlyN),
             'detail' => ($tight
                     ? '在庫割れ接近と重なる · 余剰が厳しくなりやすい · '
                     : '予測より早く収穫 · 余剰が厳しくなりやすい · ')
                 . implode('、', $names)
                 . ($earlyN > 5 ? ' ほか' : ''),
             'href' => 'actual.php',
-            'badge' => $earlyN . '床',
+            'badge' => $earlyN . 'ベッド',
         ];
     }
 

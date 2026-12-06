@@ -9,7 +9,7 @@ require_once __DIR__ . '/plant_schedule.php';
 require_once __DIR__ . '/date_display.php';
 
 /**
- * 直近完了床の平均収量（ゴミ除く）
+ * 直近完了ベッドの平均収量（ゴミ除く）
  * @return array{ok:bool,avg_kg:?float,n:int,window_days:int}
  */
 function gf_recent_bed_yield_avg(mysqli $link, int $windowDays = 45): array
@@ -83,7 +83,10 @@ function gf_open_by_week_scenario(mysqli $link, ?float $effYieldKg = null, int $
             continue;
         }
 
+        // レバーなしは予測実効の週バケツと同一（week_start_date）。
+        // ここで hold を当週へ寄せ直すと I3 が壊れ、予測余剰とSIM起点がずれる。
         $expected = (string)$oc['expected_harvest'];
+        $week = (string)$oc['week_start_date'];
         if ($earlyDays > 0 && empty($oc['is_intentional_hold'])) {
             $shifted = date('Y-m-d', strtotime($expected . ' -' . $earlyDays . ' days'));
             // 前倒しSIM: 今日より前にはしない（今日収穫可能とみなす）
@@ -93,13 +96,10 @@ function gf_open_by_week_scenario(mysqli $link, ?float $effYieldKg = null, int $
             if ($shifted !== $expected) {
                 $shiftedBeds++;
             }
-            $expected = $shifted;
-        }
-        $week = !empty($oc['is_intentional_hold'])
-            ? $currentWeek
-            : gcal_week_start_sunday($expected);
-        if ($week < $currentWeek) {
-            $week = $currentWeek;
+            $week = gcal_week_start_sunday($shifted);
+            if ($week < $currentWeek) {
+                $week = $currentWeek;
+            }
         }
         if (!isset($openByWeek[$week])) {
             $openByWeek[$week] = 0.0;
@@ -141,7 +141,7 @@ function gf_eff_yield_open_by_week(mysqli $link, float $effYieldKg): array
 }
 
 /**
- * 空き床を「明日定植」したと仮定した追加収穫（週次）
+ * 空きベッドを「明日定植」したと仮定した追加収穫（週次）
  * @return array{open_by_week:array<string,float>,planted:int,empty_total:int,yield_kg:float,days:float,harvest_week:?string}
  */
 function gf_plant_tomorrow_extra(mysqli $link, int $plantN, ?float $yieldKg = null): array
@@ -242,10 +242,10 @@ function gf_break_sim_cum_from_open(
             'rotation_kg' => 0.0,
             'ship_kg' => round($ship, 1),
             'cum_surplus_kg' => $cum,
-            // 予測と同じ: 差引後余剰 < その週の残出荷 = 在庫割れ（青＜橙）
-            'broken' => ($cum < $ship - 1e-6),
-            // SIM用: 0線表示は「余剰−残出荷」（マイナス=割れ）
-            'buffer_kg' => round($cum - $ship, 1),
+            // 予測と同じ: 差引後累計余剰 < 0 = 在庫割れ（2回引きしない）
+            'broken' => ($cum < -1e-6),
+            // SIM用0線: 累計余剰そのもの（マイナス＝割れ）
+            'buffer_kg' => round($cum, 1),
         ];
     }
     return $out;
@@ -320,24 +320,24 @@ function gf_break_sim_combo(mysqli $link, array $opts = [], int $weeksAhead = 16
         $labels[] = format_sunday_week($row['week']);
         $baseSeries[] = (float)$row['cum_surplus_kg'];
         $scSeries[] = (float)($scCum[$i]['cum_surplus_kg'] ?? 0);
-        $baseBuf[] = (float)($row['buffer_kg'] ?? ((float)$row['cum_surplus_kg'] - (float)$row['ship_kg']));
-        $scBuf[] = (float)($scCum[$i]['buffer_kg'] ?? ((float)($scCum[$i]['cum_surplus_kg'] ?? 0) - (float)($scCum[$i]['ship_kg'] ?? 0)));
+        $baseBuf[] = (float)($row['buffer_kg'] ?? (float)$row['cum_surplus_kg']);
+        $scBuf[] = (float)($scCum[$i]['buffer_kg'] ?? (float)($scCum[$i]['cum_surplus_kg'] ?? 0));
     }
 
     $levers = [];
     if ($useEff) {
-        $levers[] = '感度' . (int)$effKg . 'kg/床';
+        $levers[] = '感度' . (int)$effKg . 'kg/ベッド';
     }
     if ($shipSpot !== null) {
         $sign = $shipDelta > 0 ? '+' : '';
         $levers[] = "出荷スポット{$sign}" . (int)$shipDelta . 'kg';
     }
     if ($plantExtra['planted'] > 0) {
-        $levers[] = '明日定植' . (int)$plantExtra['planted'] . '床';
+        $levers[] = '明日定植' . (int)$plantExtra['planted'] . 'ベッド';
     }
     if ($earlyDays > 0) {
         $levers[] = '前倒し収穫' . $earlyDays . '日'
-            . ($scOpen['shifted_beds'] > 0 ? '（' . (int)$scOpen['shifted_beds'] . '床）' : '');
+            . ($scOpen['shifted_beds'] > 0 ? '（' . (int)$scOpen['shifted_beds'] . 'ベッド）' : '');
     }
     if (!$levers) {
         $levers[] = 'レバーなし（モデル残のまま）';
@@ -368,7 +368,7 @@ function gf_break_sim_combo(mysqli $link, array $opts = [], int $weeksAhead = 16
             // 余剰そのもの（②実効系列と同一）
             'baseline_cum' => $baseSeries,
             'scenario_cum' => $scSeries,
-            // 0線割れ用: 余剰−残出荷（マイナス＝割れ）
+            // 0線割れ用: 累計余剰（マイナス＝割れ）
             'baseline_buffer' => $baseBuf,
             'scenario_buffer' => $scBuf,
         ],

@@ -328,7 +328,7 @@ function gf_plant_calib_at(mysqli $link, string $plantDate, string $groupType): 
     /** @var list<array{ratio:float,harvest_end:string}> $kgRowsAll */
     $kgRowsAll = [];
     foreach (gf_plant_calib_evidence_index($link) as $ev) {
-        // 植えた時点ではまだ終わっていない床は使わない
+        // 植えた時点ではまだ終わっていないベッドは使わない
         if ($ev['harvest_end'] >= $plantDate) {
             continue;
         }

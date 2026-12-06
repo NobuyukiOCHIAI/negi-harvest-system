@@ -812,7 +812,7 @@ ORDER BY c.plant_date ASC, b.name ASC, c.id ASC
 /**
  * ②実効予測の未完了明細（需給SIM用）
  *
- * - 日数: 最新 pred_days（mid 含む）。意図在庫床は①でキャップし、週は当週（利用可能）。
+ * - 日数: 最新 pred_days（mid 含む）。意図在庫ベッドは①でキャップし、週は当週（利用可能）。
  * - kg: 最新残（計画ビューと同じ）。
  *
  * @return list<array{

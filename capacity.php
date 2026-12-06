@@ -292,7 +292,7 @@ $simModeLabel = $simParam === 'level_weak' ? '平準化（弱）'
     <form class="sim-form" method="get" action="capacity.php">
       <input type="hidden" name="sim" value="<?= htmlspecialchars($simParam, ENT_QUOTES, 'UTF-8') ?>">
       <div>
-        <label for="eff">① 感度収量 kg/床（③レバー・②ではない）</label>
+        <label for="eff">① 感度収量 kg/ベッド（③レバー・②ではない）</label>
         <input id="eff" type="number" name="eff" min="40" max="400" step="1"
                value="<?= $useEff ? $effNow : $sug ?>" placeholder="<?= $sug ?>">
       </div>
@@ -301,7 +301,7 @@ $simModeLabel = $simParam === 'level_weak' ? '平準化（弱）'
         <input id="ship_delta" type="number" name="ship_delta" min="-500" max="500" step="10" value="<?= (int)$shipDeltaV ?>">
       </div>
       <div>
-        <label for="plant_n">③ 明日定植する空き床</label>
+        <label for="plant_n">③ 明日定植する空きベッド</label>
         <input id="plant_n" type="number" name="plant_n" min="0" max="999" step="1" value="<?= $plantNV >= 999 ? $emptyN : max(0, $plantNV) ?>">
       </div>
       <div>
@@ -314,20 +314,20 @@ $simModeLabel = $simParam === 'level_weak' ? '平準化（弱）'
       <a class="<?= $btnCls($onEffSug) ?>" href="<?= htmlspecialchars($leverHref($onEffSug ? ['eff' => null] : ['eff' => (string)(int)$sug]), ENT_QUOTES, 'UTF-8') ?>">①平均<?= $sug ?>kg</a>
       <a class="<?= $btnCls($onEff160) ?>" href="<?= htmlspecialchars($leverHref($onEff160 ? ['eff' => null] : ['eff' => '160']), ENT_QUOTES, 'UTF-8') ?>">①160kg</a>
       <a class="<?= $btnCls($onShip50) ?>" href="<?= htmlspecialchars($leverHref($onShip50 ? ['ship_delta' => null] : ['ship_delta' => '-50']), ENT_QUOTES, 'UTF-8') ?>">②出荷−50</a>
-      <a class="<?= $btnCls($onPlantAll) ?>" href="<?= htmlspecialchars($leverHref($onPlantAll ? ['plant_n' => null] : ['plant_n' => '999']), ENT_QUOTES, 'UTF-8') ?>">③空き全床を明日定植(<?= $emptyN ?>)</a>
+      <a class="<?= $btnCls($onPlantAll) ?>" href="<?= htmlspecialchars($leverHref($onPlantAll ? ['plant_n' => null] : ['plant_n' => '999']), ENT_QUOTES, 'UTF-8') ?>">③空き全ベッドを明日定植(<?= $emptyN ?>)</a>
       <a class="<?= $btnCls($onEarly7) ?>" href="<?= htmlspecialchars($leverHref($onEarly7 ? ['early_days' => null] : ['early_days' => '7']), ENT_QUOTES, 'UTF-8') ?>">④前倒し7日</a>
       <a class="<?= $btnCls($onEarly14) ?>" href="<?= htmlspecialchars($leverHref($onEarly14 ? ['early_days' => null] : ['early_days' => '14']), ENT_QUOTES, 'UTF-8') ?>">④前倒し14日</a>
       <a class="<?= $btnCls($onAll) ?>" href="<?= htmlspecialchars($leverHref(['eff' => (string)(int)$sug, 'ship_delta' => '-50', 'plant_n' => '999', 'early_days' => '7']), ENT_QUOTES, 'UTF-8') ?>">①〜④まとめて</a>
     </div>
     <p class="page-sub mb-2">
-      直近平均≈<?= $sug ?>kg<?= $recentN ? "（n={$recentN}）" : '' ?> · 空き床 <?= $emptyN ?> ·
+      直近平均≈<?= $sug ?>kg<?= $recentN ? "（n={$recentN}）" : '' ?> · 空きベッド <?= $emptyN ?> ·
       適用中: <strong><?= htmlspecialchars((string)$bs['lever_label'], ENT_QUOTES, 'UTF-8') ?></strong>
       <?php if ($plantedN > 0): ?>
-        · 明日定植<?= $plantedN ?>床→収穫週 <?= h_sunday_week($bs['plant_extra']['harvest_week'] ?? null) ?>
-        （約<?= (int)$bs['plant_extra']['days'] ?>日・<?= (int)$bs['plant_extra']['yield_kg'] ?>kg/床）
+        · 明日定植<?= $plantedN ?>ベッド→収穫週 <?= h_sunday_week($bs['plant_extra']['harvest_week'] ?? null) ?>
+        （約<?= (int)$bs['plant_extra']['days'] ?>日・<?= (int)$bs['plant_extra']['yield_kg'] ?>kg/ベッド）
       <?php endif; ?>
       <?php if ($earlyDaysV > 0): ?>
-        · 収穫予定を<?= $earlyDaysV ?>日前倒し<?= $shiftedBeds ? "（{$shiftedBeds}床）" : '' ?>
+        · 収穫予定を<?= $earlyDaysV ?>日前倒し<?= $shiftedBeds ? "（{$shiftedBeds}ベッド）" : '' ?>
       <?php endif; ?>
     </p>
 
@@ -356,8 +356,8 @@ $simModeLabel = $simParam === 'level_weak' ? '平準化（弱）'
     <p class="page-sub mb-2">
       <span class="chart-swatch planted"></span>モデル残 ·
       <span class="chart-swatch sales"></span><?= htmlspecialchars((string)$bs['lever_label'], ENT_QUOTES, 'UTF-8') ?> ·
-      <strong>線＝余剰−残出荷（余裕）・0線が在庫割れ</strong>。
-      予測の「青＜橙」と同じ週で割れる。本線の見通しは <a href="inventory.php">予測</a>。
+      <strong>線＝累計余剰・0線が在庫割れ</strong>。
+      予測の「青＜0」と同じ週で割れる。本線の見通しは <a href="inventory.php">予測</a>。
     </p>
     <div class="chart-wrap tall"><canvas id="breakSimChart"></canvas></div>
   </div>
@@ -485,8 +485,8 @@ $simModeLabel = $simParam === 'level_weak' ? '平準化（弱）'
   </details>
 
   <details class="secondary-block">
-    <summary>破棄候補（<?= count($discards) ?>床）· 現場で潰す · 二次</summary>
-    <p class="page-sub mt-2 mb-2">床を空けて回転を守る。作業は <a href="today.php#sec-discard">今日</a> でも可。</p>
+    <summary>破棄候補（<?= count($discards) ?>ベッド）· 現場で潰す · 二次</summary>
+    <p class="page-sub mt-2 mb-2">ベッドを空けて回転を守る。作業は <a href="today.php#sec-discard">今日</a> でも可。</p>
   <?php if (!$discards): ?>
     <div class="job-card"><div class="job-meta">候補なし</div></div>
   <?php else: ?>

@@ -239,7 +239,7 @@ $wd = ['日','月','火','水','木','金','土'][(int)date('w')];
 
   <?php if ($nDiscard > 0): ?>
   <h2 id="sec-discard" class="section-title"><?= gf_icon('alert') ?> 破棄検討</h2>
-  <p class="page-sub mb-2">床を空けて次定植へ。異常一覧は <a href="alerts.php">経営アラート</a>。</p>
+  <p class="page-sub mb-2">ベッドを空けて次定植へ。異常一覧は <a href="alerts.php">経営アラート</a>。</p>
   <p class="page-sub mb-2">判断・実行は需給へ。</p>
   <div class="job-grid">
     <?php foreach (array_slice($discardJobs, 0, 5) as $d): ?>
