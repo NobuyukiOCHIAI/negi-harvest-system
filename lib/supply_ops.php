@@ -41,7 +41,7 @@ const GF_HOLD_EXT1_MIN = 7;
 /** mid−① がこの以下 → 「midが動いていない」（hold候補） */
 const GF_HOLD_MID_STRETCH_MAX = 3.0;
 
-/** mid−① がこの以上 → 生物遅れ候補 */
+/** mid−① がこの以上 → 収穫日後倒（kind=bio）候補 */
 const GF_BIO_MID_STRETCH_MIN = 5.0;
 
 /** |実績−mid| がこの以下 → 実績が mid に近い（bio） */
@@ -101,7 +101,7 @@ function supply_delay_kind(
         $out['exclude_day_learning'] = true;
         return $out;
     }
-    // まだ収穫可能日＋猶予に達していない（②が伸びていれば生物遅れ）
+    // まだ収穫可能日＋猶予に達していない（②が伸びていれば収穫日後倒=bio）
     if ($refDays <= $readyDays + (float)GF_INTENTIONAL_HOLD_GRACE_DAYS) {
         $stretch = $out['mid_stretch'];
         $out['kind'] = ($stretch !== null && $stretch >= GF_BIO_MID_STRETCH_MIN) ? 'bio' : 'on_time';
@@ -836,16 +836,16 @@ function supply_open_effective_cycle_rows(mysqli $link, ?string $today = null): 
         if ($effDays === null || $plant === '') {
             continue;
         }
+        // ②実効日数で収穫予定・週を上書き（$row+配列だと①のキーが残る）
         $expectedEff = date('Y-m-d', strtotime($plant . ' +' . (int)round((float)$effDays) . ' day'));
         $w = $expectedEff < $today ? $currentWeek : gcal_week_start_sunday($expectedEff);
-        $prelim[] = $row + [
-            'expected_harvest' => $expectedEff,
-            'week_start_date' => $w,
-            'pred_days' => (float)$effDays,
-            'pred_days_effective' => (float)$effDays,
-            '_pd_plant' => $pdPlant,
-            '_pd_latest' => $pdLatest,
-        ];
+        $row['expected_harvest'] = $expectedEff;
+        $row['week_start_date'] = $w;
+        $row['pred_days'] = (float)$effDays;
+        $row['pred_days_effective'] = (float)$effDays;
+        $row['_pd_plant'] = $pdPlant;
+        $row['_pd_latest'] = $pdLatest;
+        $prelim[] = $row;
     }
     $fc = [];
     foreach ($prelim as $row) {

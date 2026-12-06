@@ -47,7 +47,7 @@ function inv_cycle_list_html(array $details): string
         } elseif ($dk === 'early') {
             $html .= ' <span class="badge-status late">前倒し</span>';
         } elseif ($dk === 'bio') {
-            $html .= ' <span class="badge-status late">生物遅れ</span>';
+            $html .= ' <span class="badge-status late">収穫日後倒</span>';
         } elseif (!empty($d['is_overdue'])) {
             $html .= ' <span class="badge-status late">遅延</span>';
         }
@@ -334,8 +334,8 @@ $promiseSum = gf_promise_vs_capacity_summary($link, 8);
   <div class="chart-card">
     <div class="chart-title">直近週 · 定植済予測 / 残出荷 / 累計余剰</div>
     <p class="page-sub mb-2">
-      緑=その週の定植済予測（残量） · 橙=出荷残 · 青破線=累計余剰（過去から積み、各週で残出荷を差引）。
-      <strong>在庫割れ＝青が橙を下回る週</strong>。需給SIMも同じ判定（余裕＝余剰−残出荷の0線）。
+      緑=その週の定植済予測（残量） · 橙=出荷残（参考） · 青破線=累計余剰（上段の累計在庫と同じく、各週で残出荷を1回差引）。
+      <strong>在庫割れ＝青が0を下回る週</strong>（余剰は差引済みなので橙と再比較しない）。需給SIMの0線も同じ。
       <?php if ($overdueCarryKg > 0): ?>
         過去週で <?= number_format($overdueCarryKg, 0) ?>kg（<?= (int)$overdueBedN ?>床）まで積み上げ済み。
       <?php endif; ?>

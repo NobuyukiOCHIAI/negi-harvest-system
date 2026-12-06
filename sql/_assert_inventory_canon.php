@@ -197,6 +197,32 @@ if ($earlyOpen === 0) {
     $ok[] = 'EARLY: no 前倒し badge on unharvested open cycles';
 }
 
+// 不変: 実効系列の収穫予定日 = 定植 + round(②日数)
+$effDateMismatch = 0;
+foreach ($effCycles as $r) {
+    $plant = (string)($r['plant_date'] ?? '');
+    $pd = $r['pred_days_latest'] ?? $r['pred_days_effective'] ?? null;
+    if ($plant === '' || $pd === null) {
+        continue;
+    }
+    $want = date('Y-m-d', strtotime($plant . ' +' . (int)round((float)$pd) . ' day'));
+    $got = (string)($r['expected_harvest'] ?? '');
+    if ($got !== $want) {
+        $effDateMismatch++;
+        $fail[] = sprintf(
+            'EFFDATE: %s expected=%s want=%s (plant=%s days=%.1f)',
+            $r['bed_name'],
+            $got,
+            $want,
+            $plant,
+            (float)$pd
+        );
+    }
+}
+if ($effDateMismatch === 0) {
+    $ok[] = sprintf('EFFDATE: expected_harvest uses ② days (n=%d)', count($effCycles));
+}
+
 echo "=== inventory canon assert ===\n";
 foreach ($ok as $m) {
     echo "OK  $m\n";
