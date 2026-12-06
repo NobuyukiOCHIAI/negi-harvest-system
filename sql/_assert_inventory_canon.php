@@ -71,7 +71,12 @@ if ($current !== null && $pastFc > 0.05) {
 }
 
 // 不変3/3b: レバーなし break_sim = ②実効系列（計画ビュー①と一致しなくてよい）
-$effRows = supply_effective_surplus_rows($link);
+// 需給SIMは16週。実効系列の既定horizon(+3ヶ月)より先で割れることがあるので、比較はSIM側に合わせる。
+$bs = gf_break_sim_combo($link, []);
+$cum = $bs['chart']['baseline_cum'] ?? [];
+$simWeeks = count($cum);
+$horizonEnd = date('Y-m-d', strtotime($currentWeek . ' +' . max(16, $simWeeks) * 7 . ' day'));
+$effRows = supply_effective_surplus_rows($link, $horizonEnd);
 $effCurrent = null;
 foreach ($effRows as $r) {
     if (!empty($r['is_current'])) {
@@ -80,13 +85,7 @@ foreach ($effRows as $r) {
     }
 }
 if ($effCurrent !== null) {
-    $bs = gf_break_sim_combo($link, []);
-    $cum0 = null;
-    $labels = $bs['chart']['labels'] ?? [];
-    $cum = $bs['chart']['baseline_cum'] ?? [];
-    if ($labels && $cum) {
-        $cum0 = (float)$cum[0];
-    }
+    $cum0 = $cum ? (float)$cum[0] : null;
     $want = (float)$effCurrent['surplus_kg'];
     if ($cum0 === null) {
         $fail[] = 'BREAK: chart baseline_cum missing';
@@ -127,7 +126,7 @@ if ($effCurrent !== null) {
         $ok[] = sprintf('BREAK: %d weeks match effective surplus series', $checkedW);
     }
 
-    // 不変6: 初回割れは余剰＜残出荷。需給 = 実効系列
+    // 不変6: 初回割れは累計余剰＜0。需給 = 実効系列（同一horizon）
     $effFirst = null;
     foreach ($fromCurrentEff as $r) {
         if (supply_week_is_stockout((float)$r['surplus_kg'], $r['ship_kg'] === null ? null : (float)$r['ship_kg'])) {
@@ -138,12 +137,12 @@ if ($effCurrent !== null) {
     $brkFirst = $bs['baseline']['first_break_week'] ?? null;
     if ($effFirst !== $brkFirst) {
         $fail[] = sprintf(
-            'BREAK: first stockout eff=%s break=%s (must both be surplus<ship on effective)',
+            'BREAK: first stockout eff=%s break=%s (must both be surplus<0 on effective)',
             $effFirst ?? 'null',
             $brkFirst ?? 'null'
         );
     } else {
-        $ok[] = sprintf('BREAK: first stockout week=%s (effective, surplus<ship)', $effFirst ?? 'none');
+        $ok[] = sprintf('BREAK: first stockout week=%s (effective, surplus<0)', $effFirst ?? 'none');
     }
 }
 
@@ -183,6 +182,19 @@ if ($invCur !== null && $effCurrent !== null) {
     } else {
         $ok[] = 'INV: forecast main line matches effective surplus';
     }
+}
+
+// 不変: 未収穫の栽培中に delay_kind=early（前倒し）を付けない
+$earlyOpen = 0;
+foreach ($effCycles as $r) {
+    $hs = $r['harvest_start'] ?? null;
+    if (($hs === null || $hs === '') && ($r['delay_kind'] ?? '') === 'early') {
+        $earlyOpen++;
+        $fail[] = sprintf('EARLY: open unharvested %s marked early', $r['bed_name']);
+    }
+}
+if ($earlyOpen === 0) {
+    $ok[] = 'EARLY: no 前倒し badge on unharvested open cycles';
 }
 
 echo "=== inventory canon assert ===\n";

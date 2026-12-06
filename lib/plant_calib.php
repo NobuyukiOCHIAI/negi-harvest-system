@@ -11,6 +11,8 @@ const GF_PLANT_CALIB_MIN_N = 8;
 const GF_PLANT_CALIB_KG_RATIO_MIN = 0.80;
 const GF_PLANT_CALIB_KG_RATIO_MAX = 1.30;
 const GF_PLANT_CALIB_DAY_ABS_MAX = 20.0;
+/** kg比率のみ直近加重（半減期日）。日数オフセットは等重みのまま。 */
+const GF_PLANT_CALIB_KG_HALFLIFE_DAYS = 30;
 
 /**
  * @param list<float> $vals
@@ -31,6 +33,76 @@ function gf_plant_calib_median(array $vals): ?float
         return $xs[$mid];
     }
     return ($xs[$mid - 1] + $xs[$mid]) / 2;
+}
+
+/**
+ * 加重中央値。$pairs は [value, weight]。
+ *
+ * @param list<array{0:float,1:float}> $pairs
+ */
+function gf_plant_calib_weighted_median(array $pairs): ?float
+{
+    $clean = [];
+    foreach ($pairs as $p) {
+        if (!is_array($p) || count($p) < 2) {
+            continue;
+        }
+        $w = (float)$p[1];
+        if ($w <= 0) {
+            continue;
+        }
+        $clean[] = [(float)$p[0], $w];
+    }
+    if ($clean === []) {
+        return null;
+    }
+    usort($clean, static function ($a, $b) {
+        return $a[0] <=> $b[0];
+    });
+    $total = 0.0;
+    foreach ($clean as $p) {
+        $total += $p[1];
+    }
+    if ($total <= 0) {
+        return null;
+    }
+    $half = $total / 2.0;
+    $acc = 0.0;
+    foreach ($clean as $p) {
+        $acc += $p[1];
+        if ($acc >= $half) {
+            return $p[0];
+        }
+    }
+    return $clean[count($clean) - 1][0];
+}
+
+/**
+ * asof から見た完了日の年齢で半減期加重した kg 中央値。
+ *
+ * @param list<array{ratio:float,harvest_end:string}> $rows
+ */
+function gf_plant_calib_kg_ratio_weighted(array $rows, string $asof, float $halflifeDays): ?float
+{
+    if ($rows === [] || $asof === '' || $halflifeDays <= 0) {
+        return null;
+    }
+    $asofTs = strtotime($asof);
+    if ($asofTs === false) {
+        return null;
+    }
+    $ln2 = log(2);
+    $pairs = [];
+    foreach ($rows as $row) {
+        $endTs = strtotime((string)$row['harvest_end']);
+        if ($endTs === false) {
+            continue;
+        }
+        $ageDays = max(0.0, ($asofTs - $endTs) / 86400.0);
+        $w = exp(-$ln2 * $ageDays / $halflifeDays);
+        $pairs[] = [(float)$row['ratio'], $w];
+    }
+    return gf_plant_calib_weighted_median($pairs);
 }
 
 /**
@@ -224,7 +296,7 @@ ORDER BY c.harvest_end ASC
             'intentional_hold' => !empty($delay['is_intentional_hold']),
             'delay_kind' => (string)$delay['kind'],
         ];
-        // bio / on_time / early は日数証拠に入れる。hold/mix/unclear は除外
+        // bio / on_time は日数証拠に入れる。early（前倒し）・hold は除外
         if (!$excludeDay) {
             $entry['day_err'] = $actDays - $predDays; // 実績 − 予測
         }
@@ -241,7 +313,7 @@ ORDER BY c.harvest_end ASC
 /**
  * 植えた日時点で見えていた証拠から補正係数を作る。
  *
- * @return array{day_offset:float,kg_ratio:float,n:int}|null
+ * @return array{day_offset:float,kg_ratio:float,n:int,kg_n?:int,kg_halflife_days?:int}|null
  */
 function gf_plant_calib_at(mysqli $link, string $plantDate, string $groupType): ?array
 {
@@ -250,9 +322,11 @@ function gf_plant_calib_at(mysqli $link, string $plantDate, string $groupType): 
     }
     $from = date('Y-m-d', strtotime($plantDate . ' -' . GF_PLANT_CALIB_WINDOW_DAYS . ' days'));
     $dayErrs = [];
-    $kgRatios = [];
     $dayErrsAll = [];
-    $kgRatiosAll = [];
+    /** @var list<array{ratio:float,harvest_end:string}> $kgRows */
+    $kgRows = [];
+    /** @var list<array{ratio:float,harvest_end:string}> $kgRowsAll */
+    $kgRowsAll = [];
     foreach (gf_plant_calib_evidence_index($link) as $ev) {
         // 植えた時点ではまだ終わっていない床は使わない
         if ($ev['harvest_end'] >= $plantDate) {
@@ -261,9 +335,13 @@ function gf_plant_calib_at(mysqli $link, string $plantDate, string $groupType): 
         if ($ev['harvest_end'] < $from) {
             continue;
         }
-        $kgRatiosAll[] = $ev['kg_ratio'];
+        $kgItem = [
+            'ratio' => (float)$ev['kg_ratio'],
+            'harvest_end' => (string)$ev['harvest_end'],
+        ];
+        $kgRowsAll[] = $kgItem;
         if ($ev['group'] === $groupType) {
-            $kgRatios[] = $ev['kg_ratio'];
+            $kgRows[] = $kgItem;
         }
         // 意図在庫は日数証拠に混ぜない
         if (!isset($ev['day_err'])) {
@@ -274,17 +352,22 @@ function gf_plant_calib_at(mysqli $link, string $plantDate, string $groupType): 
             $dayErrs[] = $ev['day_err'];
         }
     }
-    if (count($kgRatios) < GF_PLANT_CALIB_MIN_N) {
-        $kgRatios = $kgRatiosAll;
+    if (count($kgRows) < GF_PLANT_CALIB_MIN_N) {
+        $kgRows = $kgRowsAll;
     }
     if (count($dayErrs) < GF_PLANT_CALIB_MIN_N) {
         $dayErrs = $dayErrsAll;
     }
-    if (count($dayErrs) < GF_PLANT_CALIB_MIN_N || count($kgRatios) < GF_PLANT_CALIB_MIN_N) {
+    if (count($dayErrs) < GF_PLANT_CALIB_MIN_N || count($kgRows) < GF_PLANT_CALIB_MIN_N) {
         return null;
     }
     $dayOffset = gf_plant_calib_median($dayErrs);
-    $kgRatio = gf_plant_calib_median($kgRatios);
+    // kgは直近加重（季節切替で夏バイアスを残さない）。日数は等重みのまま。
+    $kgRatio = gf_plant_calib_kg_ratio_weighted(
+        $kgRows,
+        $plantDate,
+        (float)GF_PLANT_CALIB_KG_HALFLIFE_DAYS
+    );
     if ($dayOffset === null || $kgRatio === null) {
         return null;
     }
@@ -296,6 +379,8 @@ function gf_plant_calib_at(mysqli $link, string $plantDate, string $groupType): 
         'day_offset' => round($dayOffset, 2),
         'kg_ratio' => round($kgRatio, 4),
         'n' => count($dayErrs),
+        'kg_n' => count($kgRows),
+        'kg_halflife_days' => GF_PLANT_CALIB_KG_HALFLIFE_DAYS,
     ];
 }
 

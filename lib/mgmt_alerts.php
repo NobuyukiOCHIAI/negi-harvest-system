@@ -155,6 +155,34 @@ function gf_mgmt_alerts_bundle(mysqli $link, ?array $trust = null): array
         ];
     }
 
+    // 5) 前倒し収穫（予測日前に収穫した完了サイクル）が増えると余剰が厳しくなりやすい
+    $earlyHarvests = supply_recent_early_harvest_cycles($link, 21, 20);
+    $earlyN = count($earlyHarvests);
+    if ($earlyN >= 2) {
+        $tight = in_array($status, ['critical', 'warn'], true);
+        $names = array_slice(array_map(
+            static function ($r) {
+                $act = (int)round((float)$r['act_days']);
+                $ready = (int)round((float)$r['ready_days']);
+                return (string)$r['bed_name'] . "({$act}日/予{$ready})";
+            },
+            $earlyHarvests
+        ), 0, 5);
+        $items[] = [
+            'id' => 'early_harvest',
+            'category' => 'early_harvest',
+            'severity' => ($tight || $earlyN >= 4) ? 'critical' : 'warn',
+            'title' => sprintf('前倒し収穫が直近21日で %d 床', $earlyN),
+            'detail' => ($tight
+                    ? '在庫割れ接近と重なる · 余剰が厳しくなりやすい · '
+                    : '予測より早く収穫 · 余剰が厳しくなりやすい · ')
+                . implode('、', $names)
+                . ($earlyN > 5 ? ' ほか' : ''),
+            'href' => 'actual.php',
+            'badge' => $earlyN . '床',
+        ];
+    }
+
     $rank = ['critical' => 0, 'warn' => 1, 'info' => 2];
     usort($items, static function ($a, $b) use ($rank) {
         $ra = $rank[$a['severity']] ?? 9;

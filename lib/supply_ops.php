@@ -55,8 +55,9 @@ const GF_ENSURE_TTL_SEC = 300;
  *
  * @param float|null $plantDays ①
  * @param float|null $effDays   ②（無ければ①と同じ扱い）
- * @param float      $refDays   実績または経過日数
+ * @param float      $refDays   実績日数（収穫開始があるとき）または経過日数
  * @param bool       $stockoutRisk 在庫割れリスクがあるか（オープンは現時点、完了は呼び出し側）
+ * @param bool       $harvestObserved 収穫開始があるか。無い栽培中は early にしない（正本 2026-12-06）
  * @return array{
  *   kind:string,
  *   is_intentional_hold:bool,
@@ -69,8 +70,13 @@ const GF_ENSURE_TTL_SEC = 300;
  * kind: early|on_time|bio|hold|extend|unknown
  * early=前倒し収穫（学習除外） hold=意図在庫（学習除外） extend=栽培延長（学習に入れる）
  */
-function supply_delay_kind(?float $plantDays, ?float $effDays, float $refDays, bool $stockoutRisk = false): array
-{
+function supply_delay_kind(
+    ?float $plantDays,
+    ?float $effDays,
+    float $refDays,
+    bool $stockoutRisk = false,
+    bool $harvestObserved = true
+): array {
     $out = [
         'kind' => 'unknown',
         'is_intentional_hold' => false,
@@ -88,8 +94,9 @@ function supply_delay_kind(?float $plantDays, ?float $effDays, float $refDays, b
     $out['ext2'] = $refDays - $readyDays;
     $out['mid_stretch'] = ($effDays !== null && $plantDays !== null) ? ($effDays - $plantDays) : null;
 
-    // 予定より明らかに早い＝割れ回避の前倒し。日数学習に入れない
-    if ($refDays <= $readyDays + (float)GF_DELAY_EARLY_LT) {
+    // 予定より明らかに早い＝割れ回避の前倒し。日数学習に入れない。
+    // 未収穫の栽培中には付けない（冬場に「前倒し」と誤読させない）。
+    if ($harvestObserved && $refDays <= $readyDays + (float)GF_DELAY_EARLY_LT) {
         $out['kind'] = 'early';
         $out['exclude_day_learning'] = true;
         return $out;
@@ -108,6 +115,95 @@ function supply_delay_kind(?float $plantDays, ?float $effDays, float $refDays, b
     $out['kind'] = 'hold';
     $out['is_intentional_hold'] = true;
     $out['exclude_day_learning'] = true;
+    return $out;
+}
+
+/**
+ * 直近に完了した「前倒し収穫」サイクル（実績日数が予定より明らかに早い）。
+ *
+ * @return list<array{
+ *   cycle_id:int,bed_id:int,bed_name:string,plant_date:string,harvest_start:string,
+ *   harvest_end:string,act_days:float,ready_days:float,actual_kg:float
+ * }>
+ */
+function supply_recent_early_harvest_cycles(
+    mysqli $link,
+    int $withinDays = 21,
+    int $limit = 20
+): array {
+    $withinDays = max(7, min(90, $withinDays));
+    $limit = max(1, min(50, $limit));
+    $sql = "
+SELECT
+  c.id AS cycle_id,
+  c.bed_id,
+  b.name AS bed_name,
+  c.plant_date,
+  c.harvest_start,
+  c.harvest_end,
+  DATEDIFF(c.harvest_start, c.plant_date) AS act_days,
+  (SELECT COALESCE(SUM(h.harvest_kg),0) FROM harvests h WHERE h.cycle_id = c.id) AS actual_kg,
+  (
+    SELECT p.pred_days FROM predictions p
+    WHERE p.cycle_id = c.id
+      AND (p.model_id LIKE '%hgb_plant%' OR p.model_id LIKE '%plant_plus%')
+      AND p.model_id NOT LIKE '%_cohort%'
+      AND p.model_id NOT LIKE '%_lock%'
+    ORDER BY p.created_at ASC, p.id ASC
+    LIMIT 1
+  ) AS plant_days,
+  (
+    SELECT p.pred_days FROM predictions p
+    WHERE p.cycle_id = c.id
+      AND p.model_id LIKE '%pre_harvest%'
+    ORDER BY p.created_at DESC, p.id DESC
+    LIMIT 1
+  ) AS mid_days
+FROM cycles c
+JOIN beds b ON b.id = c.bed_id
+WHERE c.harvest_end IS NOT NULL
+  AND c.harvest_start IS NOT NULL
+  AND c.plant_date IS NOT NULL
+  AND c.harvest_end >= DATE_SUB(CURDATE(), INTERVAL {$withinDays} DAY)
+  AND b.active = 1
+ORDER BY c.harvest_end DESC, c.id DESC
+LIMIT 80
+";
+    $res = mysqli_query($link, $sql);
+    $out = [];
+    if (!$res) {
+        return $out;
+    }
+    while ($row = mysqli_fetch_assoc($res)) {
+        $actDays = (float)$row['act_days'];
+        if ($actDays <= 0) {
+            continue;
+        }
+        $pdPlant = $row['plant_days'] !== null && $row['plant_days'] !== ''
+            ? (float)$row['plant_days'] : null;
+        $midDays = $row['mid_days'] !== null && $row['mid_days'] !== ''
+            ? (float)$row['mid_days'] : null;
+        $delay = supply_delay_kind($pdPlant, $midDays, $actDays, false, true);
+        if (($delay['kind'] ?? '') !== 'early') {
+            continue;
+        }
+        $ready = ($midDays !== null && $midDays > 0) ? $midDays : $pdPlant;
+        $out[] = [
+            'cycle_id' => (int)$row['cycle_id'],
+            'bed_id' => (int)$row['bed_id'],
+            'bed_name' => (string)$row['bed_name'],
+            'plant_date' => (string)$row['plant_date'],
+            'harvest_start' => (string)$row['harvest_start'],
+            'harvest_end' => (string)$row['harvest_end'],
+            'act_days' => $actDays,
+            'ready_days' => $ready !== null ? (float)$ready : $actDays,
+            'actual_kg' => round((float)$row['actual_kg'], 1),
+        ];
+        if (count($out) >= $limit) {
+            break;
+        }
+    }
+    mysqli_free_result($res);
     return $out;
 }
 
@@ -681,7 +777,7 @@ ORDER BY c.plant_date ASC, b.name ASC, c.id ASC
             ? (string)$row['harvest_start'] : null;
         $refEnd = $hs ?: $today;
         $refDays = (float)max(1, (int)round((strtotime($refEnd) - strtotime($plant)) / 86400));
-        $delay = supply_delay_kind($pdPlant, $pdLatest, $refDays);
+        $delay = supply_delay_kind($pdPlant, $pdLatest, $refDays, false, $hs !== null);
         $out[] = [
             'cycle_id' => (int)$row['cycle_id'],
             'bed_id' => (int)$row['bed_id'],
@@ -781,15 +877,13 @@ function supply_open_effective_cycle_rows(mysqli $link, ?string $today = null): 
             ? (string)$row['harvest_start'] : null;
         $refEnd = $hs ?: $today;
         $refDays = (float)max(1, (int)round((strtotime($refEnd) - strtotime($plant)) / 86400));
-        $delay = supply_delay_kind($pdPlant, $pdLatest, $refDays, $stockoutRisk);
+        $delay = supply_delay_kind($pdPlant, $pdLatest, $refDays, $stockoutRisk, $hs !== null);
         $kind = (string)$delay['kind'];
         $isHold = !empty($delay['is_intentional_hold']);
         $w = $row['week_start_date'];
-        // 意図在庫も栽培延長も、予定を過ぎた残は当週の利用可能在庫
-        if ($expectedEff <= $today || $kind === 'hold' || $kind === 'extend') {
-            if ($expectedEff <= $today) {
-                $w = $currentWeek;
-            }
+        // 意図在庫は当週利用可能（I5）。予定を過ぎた残も当週。
+        if ($isHold || $expectedEff <= $today) {
+            $w = $currentWeek;
         }
         $out[] = [
             'cycle_id' => (int)$row['cycle_id'],
@@ -874,13 +968,14 @@ function supply_open_remain_for_effective(mysqli $link, ?string $today = null): 
 }
 
 /**
- * 在庫割れ判定（正本）: 累計余剰（出荷差引後） < その週の残出荷
- * 予測チャートの「青破線が出荷残（橙）を下回る」と同じ。
+ * 在庫割れ判定（正本）: 累計余剰（出荷を1回差引後） < 0
+ * 余剰は既に残出荷を差引済み。残出荷と再比較しない（2回引き禁止）。
+ * $shipRemainKg は互換のため残す（未使用）。
  */
-function supply_week_is_stockout(float $surplusKg, ?float $shipRemainKg): bool
+function supply_week_is_stockout(float $surplusKg, ?float $shipRemainKg = null): bool
 {
-    $ship = $shipRemainKg === null ? 0.0 : (float)$shipRemainKg;
-    return $surplusKg < $ship - 1e-6;
+    unset($shipRemainKg);
+    return $surplusKg < -1e-6;
 }
 
 /**
